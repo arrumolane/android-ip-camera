@@ -776,6 +776,39 @@
         </div>
 
         <div id='tabCamera' class='tab-pane active' role='tabpanel' aria-labelledby='tabCameraBtn'>
+          <div class='setting-group' id='serialGroup' style='display:none;'>
+            <p class="group-title" style="margin-top:0; display:flex; align-items:center; gap:8px;">
+              <span style="flex:1;">Serial controls</span>
+              <span id="serialStatus" class="val-badge">--</span>
+            </p>
+            <div id="serialReadouts" style="display:grid; grid-template-columns:repeat(2, minmax(0, 1fr)); gap:6px; margin-bottom:10px;"></div>
+            <div id="serialButtons" style="display:grid; grid-template-columns:repeat(4, minmax(0, 1fr)); gap:6px;"></div>
+            <div id="serialMessage" class="hint" style="margin:8px 0 0; font-size:12px; color:#ccc; min-height:16px;"></div>
+            <details id="serialEditor" class="advanced-stream" style="margin-top:10px;">
+              <summary>Edit buttons and readouts</summary>
+              <div class="hint" style="margin:0 0 8px; font-size:12px; color:#ccc">
+                Buttons with an empty name are hidden. Number: byte values 0-255 separated by spaces.
+                Hex: byte pairs such as 2A 0D. Readouts show the number that follows their key letter
+                in a received line, for example J512.
+              </div>
+              <div id="serialButtonRows"></div>
+              <p class="group-title" style="margin-top:12px;">Readouts</p>
+              <div id="serialReadoutRows"></div>
+              <div style="display:flex; gap:8px; align-items:center; margin-top:10px;">
+                <button type="button" class="btn" onclick="serialSaveConfig()">Save</button>
+                <span id="serialSaveStatus" class="hint" style="flex:1; font-size:12px; color:#ccc;"></span>
+              </div>
+            </details>
+            <details id="serialLogSection" class="advanced-stream" style="margin-top:10px;">
+              <summary>Serial log</summary>
+              <pre id="serialLog" class="app-log" role="log" aria-live="off" style="max-height:180px; overflow:auto;"></pre>
+              <div style="display:flex; gap:6px; align-items:center;">
+                <input id="serialSendText" type="text" maxlength="200" placeholder="Text to send" style="flex:1; min-width:0;">
+                <button type="button" class="btn" onclick="serialSendLine()">Send</button>
+              </div>
+            </details>
+          </div>
+
           <div class='setting-group'>
             <p class="group-title" style="margin-top:0;" data-i18n="camera.quickControls"></p>
 
@@ -6995,6 +7028,293 @@
       </div>
     </div>
   </div>
+  <script>
+    // ---- Serial controls: preset buttons and readouts for a USB serial device ----
+    (function () {
+      const MAX_LOG_LINES = 120;
+      let serialSeq = 0;
+      let serialConfig = null;
+      let serialConfigKey = '';
+      let serialValues = {};
+      let serialNow = 0;
+      let serialTimer = null;
+      let serialBusy = false;
+      let serialEditorDirty = false;
+      const logLines = [];
+
+      const el = (id) => document.getElementById(id);
+      const group = el('serialGroup');
+      if (!group || window.__VIEW_ONLY__) return;
+
+      function statusText(state) {
+        if (state.connected) return state.device || 'Connected';
+        switch (state.status) {
+          case 'no_device': return 'No USB device';
+          case 'no_permission': return 'Allow USB on the phone';
+          case 'open_failed': return 'USB open failed';
+          case 'unsupported': return 'USB not supported';
+          default: return 'Disconnected';
+        }
+      }
+
+      function ageText(ms) {
+        const s = Math.max(0, Math.round(ms / 1000));
+        if (s < 60) return s + 's ago';
+        if (s < 3600) return Math.round(s / 60) + 'min ago';
+        return Math.round(s / 3600) + 'h ago';
+      }
+
+      function renderButtons() {
+        const box = el('serialButtons');
+        box.textContent = '';
+        (serialConfig.buttons || []).forEach((b, i) => {
+          if (!b.name) return;
+          const btn = document.createElement('button');
+          btn.type = 'button';
+          btn.className = 'btn btn-action';
+          btn.style.margin = '0';
+          btn.style.padding = '10px 4px';
+          btn.style.minWidth = '0';
+          btn.style.overflow = 'hidden';
+          btn.style.textOverflow = 'ellipsis';
+          btn.textContent = b.name;
+          btn.title = b.type + ': ' + b.data;
+          btn.addEventListener('click', () => serialPress(i, b.name));
+          box.appendChild(btn);
+        });
+      }
+
+      function renderReadouts() {
+        const box = el('serialReadouts');
+        box.textContent = '';
+        (serialConfig.readouts || []).forEach((r) => {
+          if (!r.name || !r.key) return;
+          const reading = serialValues[r.key];
+          const row = document.createElement('div');
+          row.style.cssText = 'display:flex; gap:6px; align-items:baseline; background:#222; border:1px solid #444; border-radius:6px; padding:6px 8px; min-width:0;';
+          const name = document.createElement('span');
+          name.style.cssText = 'flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:12px; color:#ccc;';
+          name.textContent = r.name;
+          const value = document.createElement('span');
+          value.style.cssText = 'font-weight:600; font-variant-numeric:tabular-nums;';
+          value.textContent = reading ? reading.v : '--';
+          row.appendChild(name);
+          row.appendChild(value);
+          if (reading) row.title = r.key + ' = ' + reading.v + ', ' + ageText(serialNow - reading.t);
+          box.appendChild(row);
+        });
+      }
+
+      function makeInput(value, max, placeholder, width) {
+        const input = document.createElement('input');
+        input.type = 'text';
+        input.value = value || '';
+        input.maxLength = max;
+        input.placeholder = placeholder;
+        input.style.cssText = 'min-width:0; ' + width;
+        input.addEventListener('input', () => { serialEditorDirty = true; });
+        return input;
+      }
+
+      function makeSelect(value, options) {
+        const select = document.createElement('select');
+        options.forEach(([v, label]) => {
+          const opt = document.createElement('option');
+          opt.value = v;
+          opt.textContent = label;
+          select.appendChild(opt);
+        });
+        select.value = value;
+        select.style.cssText = 'min-width:0; flex:0 0 auto; width:auto;';
+        select.addEventListener('change', () => { serialEditorDirty = true; });
+        return select;
+      }
+
+      function renderEditor() {
+        const rows = el('serialButtonRows');
+        rows.textContent = '';
+        (serialConfig.buttons || []).forEach((b, i) => {
+          const row = document.createElement('div');
+          row.className = 'serial-button-row';
+          row.style.cssText = 'display:flex; gap:4px; align-items:center; margin-bottom:4px;';
+          const num = document.createElement('span');
+          num.style.cssText = 'flex:0 0 20px; font-size:12px; color:#999; text-align:right;';
+          num.textContent = String(i + 1);
+          row.appendChild(num);
+          row.appendChild(makeInput(b.name, 24, 'Name', 'flex:2 1 0;'));
+          row.appendChild(makeSelect(b.type, [['text', 'Text'], ['dec', 'Number'], ['hex', 'Hex']]));
+          row.appendChild(makeInput(b.data, 200, 'Message', 'flex:2 1 0;'));
+          row.appendChild(makeSelect(b.eol, [['none', 'No ending'], ['lf', 'LF'], ['crlf', 'CR LF'], ['cr', 'CR']]));
+          rows.appendChild(row);
+        });
+        const readoutRows = el('serialReadoutRows');
+        readoutRows.textContent = '';
+        (serialConfig.readouts || []).forEach((r, i) => {
+          const row = document.createElement('div');
+          row.className = 'serial-readout-row';
+          row.style.cssText = 'display:flex; gap:4px; align-items:center; margin-bottom:4px;';
+          const num = document.createElement('span');
+          num.style.cssText = 'flex:0 0 20px; font-size:12px; color:#999; text-align:right;';
+          num.textContent = String(i + 1);
+          row.appendChild(num);
+          row.appendChild(makeInput(r.name, 24, 'Name', 'flex:3 1 0;'));
+          row.appendChild(makeInput(r.key, 1, 'Key letter', 'flex:1 1 0;'));
+          readoutRows.appendChild(row);
+        });
+        serialEditorDirty = false;
+      }
+
+      function collectConfig() {
+        const buttons = [];
+        document.querySelectorAll('#serialButtonRows .serial-button-row').forEach((row) => {
+          const inputs = row.querySelectorAll('input');
+          const selects = row.querySelectorAll('select');
+          buttons.push({
+            name: inputs[0].value.trim(),
+            type: selects[0].value,
+            data: inputs[1].value,
+            eol: selects[1].value
+          });
+        });
+        const readouts = [];
+        document.querySelectorAll('#serialReadoutRows .serial-readout-row').forEach((row) => {
+          const inputs = row.querySelectorAll('input');
+          readouts.push({ name: inputs[0].value.trim(), key: inputs[1].value.trim() });
+        });
+        return { buttons: buttons, readouts: readouts };
+      }
+
+      function applyConfig(config) {
+        const key = JSON.stringify(config);
+        if (key === serialConfigKey) return;
+        serialConfig = config;
+        serialConfigKey = key;
+        renderButtons();
+        // Never overwrite what the user is typing in the editor.
+        if (!serialEditorDirty) renderEditor();
+      }
+
+      function appendLog(entries) {
+        if (!entries || !entries.length) return;
+        entries.forEach((e) => {
+          const time = new Date(e.t).toLocaleTimeString();
+          const mark = e.d === 'tx' ? '>' : (e.d === 'rx' ? '<' : '*');
+          logLines.push(time + ' ' + mark + ' ' + e.s);
+        });
+        while (logLines.length > MAX_LOG_LINES) logLines.shift();
+        const pre = el('serialLog');
+        const atBottom = pre.scrollHeight - pre.scrollTop - pre.clientHeight < 30;
+        pre.textContent = logLines.join('\n');
+        if (atBottom) pre.scrollTop = pre.scrollHeight;
+      }
+
+      async function serialPoll() {
+        if (serialBusy || document.hidden) return;
+        serialBusy = true;
+        try {
+          const res = await fetch('/serial/state?after=' + serialSeq, { cache: 'no-store', credentials: 'include' });
+          if (res.status === 401 || res.status === 403 || res.status === 404) {
+            group.style.display = 'none';
+            if (serialTimer) { clearInterval(serialTimer); serialTimer = null; }
+            return;
+          }
+          if (!res.ok) return;
+          const state = await res.json();
+          group.style.display = '';
+          serialNow = state.now || Date.now();
+          serialValues = state.values || {};
+          if (typeof state.seq === 'number' && state.seq < serialSeq) logLines.length = 0;
+          serialSeq = state.seq || 0;
+          el('serialStatus').textContent = statusText(state);
+          applyConfig(state.config || { buttons: [], readouts: [] });
+          renderReadouts();
+          appendLog(state.log);
+        } catch (_) {
+          el('serialStatus').textContent = 'Camera unreachable';
+        } finally {
+          serialBusy = false;
+        }
+      }
+
+      function showMessage(text, isError) {
+        const box = el('serialMessage');
+        box.textContent = text;
+        box.style.color = isError ? '#ff8a80' : '#ccc';
+      }
+
+      async function post(url, body) {
+        const options = { method: 'POST', cache: 'no-store', credentials: 'include' };
+        if (body !== undefined) {
+          options.body = body;
+          options.headers = { 'Content-Type': 'application/json' };
+        }
+        const res = await fetch(url, options);
+        let data = {};
+        try { data = await res.json(); } catch (_) { }
+        return { ok: res.ok, data: data };
+      }
+
+      function errorText(code) {
+        switch (code) {
+          case 'not_connected': return 'not sent: no USB serial device connected';
+          case 'bad_message': return 'not sent: the message is empty or not valid for its type';
+          case 'bad_button': return 'not sent: unknown button';
+          default: return 'not sent (' + (code || 'error') + ')';
+        }
+      }
+
+      async function serialPress(index, name) {
+        try {
+          const result = await post('/serial/press?id=' + index);
+          if (result.ok) showMessage(name + ': sent ' + result.data.sent + ' byte(s)', false);
+          else showMessage(name + ': ' + errorText(result.data.error), true);
+        } catch (_) {
+          showMessage(name + ': not sent, camera unreachable', true);
+        }
+        serialPoll();
+      }
+
+      window.serialSendLine = async function () {
+        const input = el('serialSendText');
+        const text = input.value;
+        if (!text) return;
+        try {
+          const result = await post('/serial/send?type=text&eol=lf&data=' + encodeURIComponent(text));
+          if (result.ok) { input.value = ''; showMessage('Sent ' + result.data.sent + ' byte(s)', false); }
+          else showMessage(errorText(result.data.error), true);
+        } catch (_) {
+          showMessage('Not sent, camera unreachable', true);
+        }
+        serialPoll();
+      };
+
+      window.serialSaveConfig = async function () {
+        const status = el('serialSaveStatus');
+        status.textContent = 'Saving...';
+        try {
+          const result = await post('/serial/config', JSON.stringify(collectConfig()));
+          if (result.ok && result.data.config) {
+            serialEditorDirty = false;
+            serialConfigKey = '';
+            applyConfig(result.data.config);
+            status.textContent = 'Saved';
+          } else {
+            status.textContent = 'Not saved (' + (result.data.error || 'error') + ')';
+          }
+        } catch (_) {
+          status.textContent = 'Not saved, camera unreachable';
+        }
+      };
+
+      el('serialSendText').addEventListener('keydown', (ev) => {
+        if (ev.key === 'Enter') { ev.preventDefault(); window.serialSendLine(); }
+      });
+
+      serialPoll();
+      serialTimer = setInterval(serialPoll, 1000);
+      document.addEventListener('visibilitychange', () => { if (!document.hidden) serialPoll(); });
+    })();
+  </script>
 </body>
 
 </html>

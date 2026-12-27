@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- USB devices that open the app when attached: anything with a CDC serial interface,
+     and Espressif boards (vendor 0x303A = 12346) using their built-in USB serial. -->
+<resources>
+    <usb-device class="2" />
+    <usb-device vendor-id="12346" />
+</resources>

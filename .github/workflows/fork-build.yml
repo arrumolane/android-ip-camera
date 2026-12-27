@@ -1,0 +1,92 @@
+name: Fork build (serial controls)
+
+# Builds an installable test APK of this fork and publishes it on the fork's
+# Releases page, so it can be downloaded without signing in.
+
+on:
+  push:
+    branches:
+      - serial-controls
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: fork-build
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Build test APK
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Read the JDK version pinned by Gradle
+        id: jdk
+        run: |
+          version="$(sed -n 's/^toolchainVersion=//p' gradle/gradle-daemon-jvm.properties)"
+          echo "jdk_version=${version}" >> "$GITHUB_OUTPUT"
+
+      - name: Set up Java
+        uses: actions/setup-java@v6.3.0
+        with:
+          distribution: temurin
+          java-version: ${{ steps.jdk.outputs.jdk_version }}
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v4
+        with:
+          packages: 'platform-tools'
+
+      - name: Install SDK components
+        run: |
+          sdkmanager "platforms;android-36" "build-tools;36.0.0" "ndk;27.2.12479018"
+
+      - name: Install Rust and the Android targets
+        run: cargo --version
+
+      - name: Route Maven Central through Google's mirror
+        run: |
+          gradle_home="${GRADLE_USER_HOME:-$HOME/.gradle}"
+          mkdir -p "$gradle_home/init.d"
+          cp .github/gradle/maven-central-mirror.gradle "$gradle_home/init.d/"
+
+      - name: Use the fork's fixed test signing key
+        # A fixed key keeps the signature the same between builds, so a new
+        # build installs over the previous one instead of needing an uninstall.
+        # It is a public test key: these builds are for testing, not for stores.
+        run: |
+          mkdir -p "$HOME/.android"
+          cp .github/fork/debug.keystore "$HOME/.android/debug.keystore"
+
+      - name: Build debug APK
+        run: |
+          ./gradlew :app:assembleDebug -PenableAbiSplits=false --no-daemon
+
+      - name: Collect APK
+        run: |
+          apk="$(ls app/build/outputs/apk/debug/*.apk | head -n 1)"
+          cp "$apk" android-ip-camera-serial.apk
+          ls -la android-ip-camera-serial.apk
+
+      - name: Upload APK as build artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: android-ip-camera-serial
+          path: android-ip-camera-serial.apk
+
+      - name: Publish APK on the Releases page
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if ! gh release view serial-latest >/dev/null 2>&1; then
+            gh release create serial-latest \
+              --prerelease \
+              --target "$GITHUB_SHA" \
+              --title "Serial controls (latest test build)" \
+              --notes "Automatic test build of the serial-controls branch. Signed with a public test key."
+          fi
+          gh release upload serial-latest android-ip-camera-serial.apk --clobber

@@ -292,6 +292,94 @@ class StreamingServerHelper(
         onClientDisconnected()
     }
 
+    /**
+     * Serial controls API, used by the web page:
+     *  - GET  /serial/state?after=N   connection state, readouts, config and log lines after N
+     *  - POST /serial/press?id=N      send preset button N (0-based)
+     *  - POST /serial/send?type=&data=&eol=   send a one-off message
+     *  - POST /serial/config          save the buttons and readouts (JSON body)
+     */
+    private fun handleSerialRequest(
+        httpMethod: String,
+        path: String,
+        uri: String,
+        headerMap: Map<String, String>,
+        reader: BufferedReader
+    ): Pair<String, String> {
+        // A page on another site must not be able to press buttons with the browser's saved login.
+        if (headerMap["sec-fetch-site"]?.equals("cross-site", ignoreCase = true) == true) {
+            return "403 Forbidden" to """{"error":"cross_site"}"""
+        }
+        val params = parseQueryParams(uri)
+        return try {
+            when {
+                path == "/serial/state" && httpMethod == "GET" -> {
+                    val after = params["after"]?.toLongOrNull() ?: 0L
+                    "200 OK" to UsbSerialBridge.stateJson(context, after).toString()
+                }
+                path == "/serial/press" && httpMethod == "POST" -> {
+                    val id = params["id"]?.toIntOrNull()
+                    val button = if (id == null) null else {
+                        UsbSerialBridge.loadConfig(context).optJSONArray("buttons")?.optJSONObject(id)
+                    }
+                    if (button == null) {
+                        "400 Bad Request" to """{"error":"bad_button"}"""
+                    } else {
+                        serialSendResult(
+                            button.optString("type", "text"),
+                            button.optString("data", ""),
+                            button.optString("eol", "none")
+                        )
+                    }
+                }
+                path == "/serial/send" && httpMethod == "POST" -> {
+                    serialSendResult(
+                        params["type"] ?: "text",
+                        (params["data"] ?: "").take(SerialProtocol.MAX_DATA_LENGTH),
+                        params["eol"] ?: "none"
+                    )
+                }
+                path == "/serial/config" && httpMethod == "POST" -> {
+                    val length = headerMap["content-length"]?.toIntOrNull() ?: 0
+                    if (length <= 0 || length > 32768) {
+                        "400 Bad Request" to """{"error":"bad_length"}"""
+                    } else {
+                        val bytes = ByteArray(length)
+                        var read = 0
+                        val chars = CharArray(4096)
+                        while (read < length) {
+                            val n = reader.read(chars, 0, minOf(chars.size, length - read))
+                            if (n <= 0) break
+                            for (i in 0 until n) bytes[read + i] = chars[i].code.toByte()
+                            read += n
+                        }
+                        if (read < length) {
+                            "400 Bad Request" to """{"error":"incomplete_body"}"""
+                        } else {
+                            val raw = JSONObject(String(bytes, StandardCharsets.UTF_8))
+                            val saved = UsbSerialBridge.saveConfig(context, raw)
+                            "200 OK" to JSONObject().put("ok", true).put("config", saved).toString()
+                        }
+                    }
+                }
+                else -> "404 Not Found" to """{"error":"not_found"}"""
+            }
+        } catch (e: Exception) {
+            "500 Internal Server Error" to JSONObject().put("error", e.message ?: "error").toString()
+        }
+    }
+
+    private fun serialSendResult(type: String, data: String, eol: String): Pair<String, String> {
+        val payload = SerialProtocol.encodePayload(type, data, eol)
+            ?: return "400 Bad Request" to """{"error":"bad_message"}"""
+        val written = UsbSerialBridge.send(context, payload)
+        return if (written < 0) {
+            "503 Service Unavailable" to """{"error":"not_connected"}"""
+        } else {
+            "200 OK" to JSONObject().put("ok", true).put("sent", written).toString()
+        }
+    }
+
     private fun parseQueryParams(uri: String): Map<String, String> {
         val query = uri.substringAfter("?", missingDelimiterValue = "")
         if (query.isBlank()) return emptyMap()
@@ -891,6 +979,28 @@ class StreamingServerHelper(
                 // breaks the write. Caught here, so the shared catch below does not log it.
                 try {
                     writeFixedResponse(writer, outputStream, response.status, response.contentType, response.body, response.extraHeaders)
+                } catch (_: IOException) {
+                } finally {
+                    try { socket.close() } catch (_: Exception) {}
+                }
+                return
+            }
+
+            // ---- Serial controls: preset buttons and readouts for a USB serial device ----
+            // /serial/ is deliberately absent from VIEW_ONLY_ALLOWED_PATHS, so the checks above have
+            // already answered 401 (no login) or 403 (view-only login) when authentication is on.
+            if (path.startsWith("/serial/")) {
+                val serialHeaders = headers.mapNotNull { hdr ->
+                    val idx = hdr.indexOf(":")
+                    if (idx == -1) return@mapNotNull null
+                    hdr.substring(0, idx).trim().lowercase(Locale.US) to hdr.substring(idx + 1).trim()
+                }.toMap()
+                val (serialStatus, serialBody) = handleSerialRequest(httpMethod, path, uri, serialHeaders, reader)
+                try {
+                    writeFixedResponse(
+                        writer, outputStream, serialStatus, "application/json", serialBody,
+                        "Cache-Control: no-store\r\n"
+                    )
                 } catch (_: IOException) {
                 } finally {
                     try { socket.close() } catch (_: Exception) {}
