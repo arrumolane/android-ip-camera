@@ -153,6 +153,14 @@
         app:layout_constraintHorizontal_bias="0"
         app:layout_constraintStart_toStartOf="parent">
 
+        <Button
+            android:id="@+id/bikeTestButton"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginBottom="8dp"
+            android:text="Bike test"
+            android:textSize="18sp" />
+
         <TextView
             android:id="@+id/ipAddressText"
             android:layout_width="wrap_content"

@@ -248,6 +248,10 @@ class MainActivity : AppCompatActivity() {
             showCameraPickerMenu(anchor)
         }
 
+        findViewById<View>(R.id.bikeTestButton).setOnClickListener {
+            startActivity(Intent(this, BikeTestActivity::class.java))
+        }
+
         findViewById<ImageButton>(R.id.settingsButton).setOnClickListener {
             startActivity(Intent(this, SettingsActivity::class.java))
         }
