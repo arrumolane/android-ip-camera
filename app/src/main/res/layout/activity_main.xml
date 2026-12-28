@@ -166,6 +166,12 @@
             android:textColor="#FFFFFF"
             android:textSize="28sp" />
 
+        <LinearLayout
+            android:id="@+id/fakeButtons"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:orientation="horizontal" />
+
         <Button
             android:id="@+id/bikeTestButton"
             android:layout_width="wrap_content"

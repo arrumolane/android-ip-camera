@@ -250,6 +250,23 @@ class MainActivity : AppCompatActivity() {
             showCameraPickerMenu(anchor)
         }
 
+        // Fake values shown on the bike's display; the ESP32 drops them after 10 seconds.
+        val fakeButtons = findViewById<android.widget.LinearLayout>(R.id.fakeButtons)
+        listOf("20" to "SPD 20", "45" to "SPD 45", "Brake" to "BRK", "Real" to "REAL").forEach { (label, command) ->
+            val button = android.widget.Button(this)
+            button.text = label
+            button.setOnClickListener {
+                Thread {
+                    val sent = UsbSerialBridge.send(applicationContext, "$command\n".toByteArray())
+                    if (sent < 0) {
+                        runOnUiThread { Toast.makeText(applicationContext, "ESP not connected", Toast.LENGTH_SHORT).show() }
+                    }
+                }.start()
+            }
+            fakeButtons.addView(button, android.widget.LinearLayout.LayoutParams(0, -2, 1f))
+        }
+        fakeButtons.layoutParams.width = resources.displayMetrics.widthPixels * 9 / 10
+
         findViewById<View>(R.id.bikeTestButton).setOnClickListener {
             startActivity(Intent(this, BikeTestActivity::class.java))
         }
