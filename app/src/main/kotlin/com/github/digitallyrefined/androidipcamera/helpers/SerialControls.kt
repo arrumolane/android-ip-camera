@@ -198,6 +198,10 @@ internal object UsbSerialBridge {
     private class LogEntry(val seq: Long, val timeMs: Long, val dir: String, val text: String)
     private class Reading(val value: String, val timeMs: Long)
 
+    /** Told about every received line; used by the guided bike test to record it. */
+    @Volatile
+    var lineListener: ((Long, String) -> Unit)? = null
+
     private val lock = Any()
     private val writeLock = Any()
 
@@ -442,6 +446,7 @@ internal object UsbSerialBridge {
         lineBuffer.setLength(0)
         if (line.isEmpty()) return
         val now = System.currentTimeMillis()
+        lineListener?.invoke(now, line)
         val parsed = SerialProtocol.parseReadings(line)
         synchronized(log) {
             appendLogLocked("rx", line, now)

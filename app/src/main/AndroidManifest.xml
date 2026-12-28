@@ -75,6 +75,17 @@
                 android:name="android.hardware.usb.action.USB_DEVICE_ATTACHED"
                 android:resource="@xml/usb_serial_device_filter" />
         </activity>
+        <!-- Guided bike test: its own icon, shows instructions and records the serial data. -->
+        <activity
+            android:name=".activities.BikeTestActivity"
+            android:label="Bike test"
+            android:screenOrientation="portrait"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
         <activity
             android:name=".activities.SettingsActivity"
             android:label="@string/settings"
