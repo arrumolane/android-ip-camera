@@ -1,5 +1,7 @@
 package com.github.digitallyrefined.androidipcamera.activities
 
+import com.github.digitallyrefined.androidipcamera.helpers.BikeState
+import com.github.digitallyrefined.androidipcamera.helpers.UsbSerialBridge
 import android.Manifest
 import android.annotation.SuppressLint
 import android.content.ActivityNotFoundException
@@ -459,7 +461,19 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private val bikeHandler = android.os.Handler(android.os.Looper.getMainLooper())
+    private val bikePoll = object : Runnable {
+        override fun run() {
+            // Off the main thread: opening the USB device can block.
+            Thread { UsbSerialBridge.ensureConnected(applicationContext) }.start()
+            findViewById<TextView>(R.id.bikeStatusText)?.text = BikeState.summary(System.currentTimeMillis())
+            bikeHandler.postDelayed(this, 500)
+        }
+    }
+
     override fun onResume() {
+        bikeHandler.removeCallbacks(bikePoll)
+        bikeHandler.post(bikePoll)
         super.onResume()
         activityResumed = true
         RelaunchReceiver.cancelRelaunchNotification(this)
@@ -781,6 +795,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     override fun onPause() {
+        bikeHandler.removeCallbacks(bikePoll)
         super.onPause()
         activityResumed = false
         openTunnelPollJob?.cancel()

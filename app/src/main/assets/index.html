@@ -759,6 +759,7 @@
       </div>
       <div id="streamLoading" class="stream-loading" data-i18n="stream.loading"></div>
       <canvas id='streamCanvas'></canvas>
+      <div id="bikeOverlay" style="display:none; position:absolute; bottom:8px; left:50%; transform:translateX(-50%); z-index:20; padding:6px 14px; border-radius:16px; background:rgba(0,0,0,0.65); color:#fff; font:bold 22px sans-serif; white-space:nowrap; pointer-events:none;"></div>
       <canvas id="cropOverlayCanvas" data-i18n-aria-label="camera.cropOverlay"></canvas>
     </div>
 
@@ -7208,6 +7209,17 @@
         if (atBottom) pre.scrollTop = pre.scrollHeight;
       }
 
+      function renderBike(bike) {
+        const box = el('bikeOverlay');
+        const known = 'speed' in bike || 'mode' in bike;
+        box.style.display = known ? '' : 'none';
+        if (!known) return;
+        const speed = 'speed' in bike ? bike.speed : '--';
+        const mode = 'mode' in bike ? bike.mode : '--';
+        box.textContent = speed + ' km/h · mode ' + mode + (bike.brake ? ' · BRAKE' : '');
+        box.style.background = bike.brake ? 'rgba(183,28,28,0.85)' : 'rgba(0,0,0,0.65)';
+      }
+
       async function serialPoll() {
         if (serialBusy || document.hidden) return;
         serialBusy = true;
@@ -7223,6 +7235,7 @@
           group.style.display = '';
           serialNow = state.now || Date.now();
           serialValues = state.values || {};
+          renderBike(state.bike || {});
           if (typeof state.seq === 'number' && state.seq < serialSeq) logLines.length = 0;
           serialSeq = state.seq || 0;
           el('serialStatus').textContent = statusText(state);
@@ -7231,6 +7244,7 @@
           appendLog(state.log);
         } catch (_) {
           el('serialStatus').textContent = 'Camera unreachable';
+          renderBike({});
         } finally {
           serialBusy = false;
         }
@@ -7311,7 +7325,7 @@
       });
 
       serialPoll();
-      serialTimer = setInterval(serialPoll, 1000);
+      serialTimer = setInterval(serialPoll, 500);
       document.addEventListener('visibilitychange', () => { if (!document.hidden) serialPoll(); });
     })();
   </script>

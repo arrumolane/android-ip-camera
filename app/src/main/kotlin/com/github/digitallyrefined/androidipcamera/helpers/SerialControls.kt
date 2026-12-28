@@ -446,6 +446,7 @@ internal object UsbSerialBridge {
         lineBuffer.setLength(0)
         if (line.isEmpty()) return
         val now = System.currentTimeMillis()
+        BikeState.update(line, now)
         lineListener?.invoke(now, line)
         val parsed = SerialProtocol.parseReadings(line)
         synchronized(log) {
@@ -509,6 +510,7 @@ internal object UsbSerialBridge {
         out.put("seq", lastSeq)
         out.put("log", lines)
         out.put("values", values)
+        out.put("bike", BikeState.json(now))
         out.put("config", loadConfig(context))
         return out
     }
