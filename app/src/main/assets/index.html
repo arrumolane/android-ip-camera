@@ -811,6 +811,46 @@
           </div>
 
           <div class='setting-group'>
+            <p class='group-title'>Bike location</p>
+            <div id='bikeMap' style='height:300px; border-radius:12px; overflow:hidden; background:#222; z-index:0;'></div>
+            <div id='bikeMapInfo' class='hint' style='font-size:12px; color:#ccc; margin-top:6px;'>Waiting for GPS fix&#8230;</div>
+            <script>
+            (function(){
+              var cssHref='https://unpkg.com/leaflet@1.9.4/dist/leaflet.css';
+              var jsSrc='https://unpkg.com/leaflet@1.9.4/dist/leaflet.js';
+              var map,marker,trail,inited=false;
+              function initMap(lat,lon){
+                map=L.map('bikeMap').setView([lat,lon],16);
+                L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19,attribution:'\u00A9 OpenStreetMap'}).addTo(map);
+                marker=L.marker([lat,lon]).addTo(map);
+                trail=L.polyline([[lat,lon]],{color:'#e24b4a',weight:3}).addTo(map);
+                inited=true;
+                setTimeout(function(){ map.invalidateSize(); },300);
+              }
+              async function poll(){
+                try{
+                  var r=await fetch('/location',{cache:'no-store',credentials:'include'});
+                  if(!r.ok) return;
+                  var d=await r.json();
+                  var info=document.getElementById('bikeMapInfo');
+                  if(d.fix){
+                    if(!inited){ initMap(d.lat,d.lon); }
+                    else { marker.setLatLng([d.lat,d.lon]); trail.addLatLng([d.lat,d.lon]); map.panTo([d.lat,d.lon]); }
+                    var sp=(d.speed!=null)?(', '+(d.speed*3.6).toFixed(1)+' km/h'):'';
+                    info.textContent='\u00B1'+Math.round(d.acc)+' m, '+d.age+' s ago'+sp;
+                  } else { info.textContent='Waiting for GPS fix\u2026'; }
+                }catch(e){}
+              }
+              function startPolling(){ poll(); setInterval(poll,3000); }
+              var link=document.createElement('link'); link.rel='stylesheet'; link.href=cssHref; document.head.appendChild(link);
+              var s=document.createElement('script'); s.src=jsSrc; s.onload=startPolling;
+              s.onerror=function(){ var i=document.getElementById('bikeMapInfo'); if(i) i.textContent='Map library could not load (this browser needs internet).'; };
+              document.head.appendChild(s);
+            })();
+            </script>
+          </div>
+
+          <div class='setting-group'>
             <p class="group-title" style="margin-top:0;" data-i18n="camera.quickControls"></p>
 
             <div style="display:flex; gap:8px; align-items:flex-end; margin-bottom:15px;">

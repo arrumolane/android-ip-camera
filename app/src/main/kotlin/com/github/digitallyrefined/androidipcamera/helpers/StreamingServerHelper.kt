@@ -986,6 +986,21 @@ class StreamingServerHelper(
                 return
             }
 
+            // ---- Bike GPS location for the map on the page. Behind the same login as /log, and
+            // absent from VIEW_ONLY_ALLOWED_PATHS, so a viewer must be authenticated to read it. ----
+            if (path == "/location") {
+                try {
+                    writeFixedResponse(
+                        writer, outputStream, "200 OK", "application/json",
+                        LocationHelper.json(), "Cache-Control: no-store\r\n"
+                    )
+                } catch (_: IOException) {
+                } finally {
+                    try { socket.close() } catch (_: Exception) {}
+                }
+                return
+            }
+
             // ---- Serial controls: preset buttons and readouts for a USB serial device ----
             // /serial/ is deliberately absent from VIEW_ONLY_ALLOWED_PATHS, so the checks above have
             // already answered 401 (no login) or 403 (view-only login) when authentication is on.

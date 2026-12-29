@@ -608,6 +608,7 @@ class StreamingService : LifecycleService() {
             return
         }
         AppRunState.markRunning(this)
+        com.github.digitallyrefined.androidipcamera.helpers.LocationHelper.start(this)
         recordLog(
             AppLogSource.SERVICE,
             "Service started (camera and microphone foreground access: ${if (whileInUseForegroundAllowed) "allowed" else "refused"})"
@@ -758,6 +759,7 @@ class StreamingService : LifecycleService() {
     override fun onDestroy() {
         super.onDestroy()
         recordLog(AppLogSource.SERVICE, "Service destroyed")
+        com.github.digitallyrefined.androidipcamera.helpers.LocationHelper.stop()
         try { unregisterReceiver(shutdownReceiver) } catch (_: Exception) {}
         PreferenceManager.getDefaultSharedPreferences(this)
             .unregisterOnSharedPreferenceChangeListener(retentionPrefListener)
