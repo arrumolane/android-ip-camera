@@ -19,6 +19,17 @@ This fork of [Android IP Camera](https://github.com/DigitallyRefined/android-ip-
 
 Only the main login can use it. The view-only login cannot reach it.
 
+## Bluetooth link
+
+With no USB serial device attached, the app uses Bluetooth LE (Nordic UART Service).
+On the first connection Android asks for the passkey set in the ESP32 program.
+The ESP32 accepts only the first phone that pairs with it; hold its BOOT button for
+3 seconds to forget that phone. When the link drops, the ESP32 returns to pass-through.
+
+Permissions (once, from a PC): `adb shell pm grant com.github.digitallyrefined.androidipcamera <permission>`
+with `android.permission.ACCESS_FINE_LOCATION` (Android 11 and older, location must be on) or
+`android.permission.BLUETOOTH_SCAN` and `android.permission.BLUETOOTH_CONNECT` (Android 12 and newer).
+
 ## Protocol
 
 Plain text, readable in any serial terminal, 115200 baud:

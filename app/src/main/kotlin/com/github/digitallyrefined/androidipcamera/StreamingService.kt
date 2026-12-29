@@ -588,6 +588,8 @@ class StreamingService : LifecycleService() {
 
     override fun onCreate() {
         super.onCreate()
+        // Start the ESP32 link (USB or Bluetooth) without waiting for a screen or web page.
+        com.github.digitallyrefined.androidipcamera.helpers.UsbSerialBridge.ensureConnected(applicationContext)
         // Once per process: AppLog outlives a recreated service, so a second onCreate keeps the
         // history and writer it already has. The files live in the cache, so Android or the user
         // clearing the app cache also clears the saved log.

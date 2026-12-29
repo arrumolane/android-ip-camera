@@ -207,6 +207,7 @@ internal object UsbSerialBridge {
     var lineListener: ((Long, String) -> Unit)? = null
 
     private val lock = Any()
+    private val bleLine = StringBuilder()
     private val writeLock = Any()
 
     @Volatile
@@ -247,6 +248,9 @@ internal object UsbSerialBridge {
     /** Opens the serial device if one is attached and permitted. Safe to call on every request. */
     fun ensureConnected(context: Context) {
         if (link != null) return
+        // No USB link yet: keep the Bluetooth one going as well.
+        BleSerialLink.onData = { bytes -> synchronized(bleLine) { feed(bytes, bytes.size, bleLine) } }
+        BleSerialLink.ensureConnected(context)
         synchronized(lock) {
             if (link != null) return
             val now = System.currentTimeMillis()
@@ -465,7 +469,12 @@ internal object UsbSerialBridge {
     /** Sends [bytes]. Returns the number of bytes written, or -1 when there is no usable link. */
     fun send(context: Context, bytes: ByteArray): Int {
         ensureConnected(context)
-        val current = link ?: return -1
+        val current = link
+        if (current == null) {
+            if (!BleSerialLink.send(bytes)) return -1
+            addLog("tx", SerialProtocol.describe(bytes))
+            return bytes.size
+        }
         val written = synchronized(writeLock) {
             try {
                 current.connection.bulkTransfer(current.epOut, bytes, bytes.size, 1000)
@@ -488,9 +497,16 @@ internal object UsbSerialBridge {
         val current = link
         val now = System.currentTimeMillis()
         val out = JSONObject()
-        out.put("connected", current != null)
-        out.put("status", status)
-        out.put("device", if (current != null) deviceLabel(current.device) else "")
+        out.put("connected", current != null || BleSerialLink.connected)
+        out.put("status", if (current == null && BleSerialLink.connected) "connected" else status)
+        out.put(
+            "device",
+            when {
+                current != null -> deviceLabel(current.device)
+                BleSerialLink.connected -> "Bluetooth"
+                else -> ""
+            }
+        )
         out.put("now", now)
         val lines = JSONArray()
         val values = JSONObject()
