@@ -299,6 +299,43 @@ class StreamingServerHelper(
      *  - POST /serial/send?type=&data=&eol=   send a one-off message
      *  - POST /serial/config          save the buttons and readouts (JSON body)
      */
+    private fun handleParkRequest(
+        httpMethod: String,
+        path: String,
+        headerMap: Map<String, String>,
+        reader: BufferedReader
+    ): Pair<String, String> {
+        if (headerMap["sec-fetch-site"]?.equals("cross-site", ignoreCase = true) == true) {
+            return "403 Forbidden" to """{"error":"cross_site"}"""
+        }
+        val now = System.currentTimeMillis()
+        if (path == "/park" && httpMethod == "GET") return "200 OK" to ParkGuard.json(now)
+        if (path == "/park/config" && httpMethod == "POST") {
+            val length = headerMap["content-length"]?.toIntOrNull() ?: 0
+            if (length <= 0 || length > 32768) return "400 Bad Request" to """{"error":"bad_length"}"""
+            val bytes = ByteArray(length)
+            var read = 0
+            val chars = CharArray(4096)
+            while (read < length) {
+                val n = reader.read(chars, 0, minOf(chars.size, length - read))
+                if (n <= 0) break
+                for (i in 0 until n) bytes[read + i] = chars[i].code.toByte()
+                read += n
+            }
+            if (read < length) return "400 Bad Request" to """{"error":"incomplete_body"}"""
+            val raw = JSONObject(String(bytes, StandardCharsets.UTF_8))
+            when (raw.optString("action")) {
+                "arm" -> ParkGuard.arm()
+                "disarm" -> ParkGuard.disarm()
+                "panic" -> ParkGuard.panic(context)
+                "" -> ParkGuard.saveConfig(context, raw)
+                else -> {}
+            }
+            return "200 OK" to ParkGuard.json(now)
+        }
+        return "404 Not Found" to """{"error":"not_found"}"""
+    }
+
     private fun handleSerialRequest(
         httpMethod: String,
         path: String,
@@ -993,6 +1030,26 @@ class StreamingServerHelper(
                     writeFixedResponse(
                         writer, outputStream, "200 OK", "application/json",
                         LocationHelper.json(), "Cache-Control: no-store\r\n"
+                    )
+                } catch (_: IOException) {
+                } finally {
+                    try { socket.close() } catch (_: Exception) {}
+                }
+                return
+            }
+
+            // ---- Anti-theft park guard. Behind the login, absent from VIEW_ONLY_ALLOWED_PATHS. ----
+            if (path == "/park" || path.startsWith("/park/")) {
+                val parkHeaders = headers.mapNotNull { hdr ->
+                    val idx = hdr.indexOf(":")
+                    if (idx == -1) return@mapNotNull null
+                    hdr.substring(0, idx).trim().lowercase(Locale.US) to hdr.substring(idx + 1).trim()
+                }.toMap()
+                val (parkStatus, parkBody) = handleParkRequest(httpMethod, path, parkHeaders, reader)
+                try {
+                    writeFixedResponse(
+                        writer, outputStream, parkStatus, "application/json", parkBody,
+                        "Cache-Control: no-store\r\n"
                     )
                 } catch (_: IOException) {
                 } finally {

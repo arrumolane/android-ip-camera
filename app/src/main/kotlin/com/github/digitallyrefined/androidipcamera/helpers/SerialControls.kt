@@ -451,6 +451,7 @@ internal object UsbSerialBridge {
         if (line.isEmpty()) return
         val now = System.currentTimeMillis()
         BikeState.update(line, now)
+        if (line.startsWith("PANIC")) ParkGuard.onPanic()
         lineListener?.invoke(now, line)
         val parsed = SerialProtocol.parseReadings(line)
         synchronized(log) {

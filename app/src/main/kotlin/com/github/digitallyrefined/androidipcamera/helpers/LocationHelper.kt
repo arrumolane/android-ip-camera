@@ -32,9 +32,11 @@ internal object LocationHelper {
             PackageManager.PERMISSION_GRANTED
         if (!fine && !coarse) return
         val mgr = context.getSystemService(Context.LOCATION_SERVICE) as? LocationManager ?: return
+        val appCtx = context.applicationContext
         val l = LocationListener { loc ->
             last = loc
             updatedMs = System.currentTimeMillis()
+            try { ParkGuard.onLocation(appCtx, loc, updatedMs) } catch (_: Exception) {}
         }
         manager = mgr
         listener = l

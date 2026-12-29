@@ -6,6 +6,11 @@ import java.util.Locale
 /**
  * Live speed, assist mode and brake, decoded from the two serial lines the ESP32 sniffer
  * reports (CH1 = controller to display, CH2 = display to controller).
+ *
+ * It also raises control events for the anti-theft disarm combo: pressing the speed-mode
+ * button up or down shows up as the mode value rising or falling on CH2, and the brake
+ * shows up on CH1. Those are forwarded to ParkGuard so the owner can cancel the alarm with
+ * a secret sequence on the bike's own controls.
  */
 internal object BikeState {
     /** Estimated from a test ride on a stand; measure the tyre to make the speed exact. */
@@ -21,6 +26,12 @@ internal object BikeState {
     private var controllerMs = 0L
     private var displayMs = 0L
 
+    /** Last time the rider did something (moving, braking, changing mode). ParkGuard reads this. */
+    @Volatile var lastActiveMs = 0L
+
+    private var prevBrake = false
+    private var prevMode = -1
+
     @Synchronized
     fun update(line: String, now: Long) {
         val match = LINE.find(line) ?: return
@@ -32,6 +43,12 @@ internal object BikeState {
             speedKmh = if (period <= 0 || period >= STOPPED_PERIOD_MS) 0.0 else WHEEL_CIRCUMFERENCE_M * 3600 / period
             brake = bytes[4] and 0x20 != 0
             controllerMs = now
+            if (speedKmh > 0.3 || brake) lastActiveMs = now
+            if (brake && !prevBrake) {
+                lastActiveMs = now
+                ParkGuard.onControlEvent("brake", now)
+            }
+            prevBrake = brake
         } else {
             // The sniffer splits this 20-byte packet; the mode is in the first part.
             if (bytes.size < 16 || bytes[0] != 0x01 || bytes[1] != 0x14) return
@@ -43,6 +60,11 @@ internal object BikeState {
                 else -> -1
             }
             displayMs = now
+            if (mode >= 0 && prevMode >= 0 && mode != prevMode) {
+                lastActiveMs = now
+                ParkGuard.onControlEvent(if (mode > prevMode) "up" else "down", now)
+            }
+            if (mode >= 0) prevMode = mode
         }
     }
 

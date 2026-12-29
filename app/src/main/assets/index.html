@@ -824,6 +824,7 @@
                 L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19,attribution:'\u00A9 OpenStreetMap'}).addTo(map);
                 marker=L.marker([lat,lon]).addTo(map);
                 trail=L.polyline([[lat,lon]],{color:'#e24b4a',weight:3}).addTo(map);
+                window.__bikeMap=map; window.__bikeL=L;
                 inited=true;
                 setTimeout(function(){ map.invalidateSize(); },300);
               }
@@ -846,6 +847,123 @@
               var s=document.createElement('script'); s.src=jsSrc; s.onload=startPolling;
               s.onerror=function(){ var i=document.getElementById('bikeMapInfo'); if(i) i.textContent='Map library could not load (this browser needs internet).'; };
               document.head.appendChild(s);
+            })();
+            </script>
+          </div>
+
+          <div class='setting-group'>
+            <p class='group-title'>Anti-theft guard</p>
+            <div id='parkStatus' style='font-size:13px; color:#ccc; margin-bottom:6px;'>Loading&#8230;</div>
+            <div style='display:flex; gap:6px; flex-wrap:wrap; margin-bottom:8px;'>
+              <button type='button' class='btn' onclick='parkAction("arm")'>Arm (park now)</button>
+              <button type='button' class='btn' onclick='parkAction("disarm")'>Disarm</button>
+              <button type='button' class='btn' onclick='parkAction("panic")'>Test panic</button>
+            </div>
+            <details>
+              <summary>Settings &amp; contacts</summary>
+              <label style='display:flex; gap:6px; align-items:center; margin:6px 0;'><input type='checkbox' id='pkEnabled'> Enable guard</label>
+              <div style='display:flex; gap:8px; flex-wrap:wrap;'>
+                <label>Your name <input id='pkOwnerName' type='text' style='width:110px;'></label>
+                <label>Idle min <input id='pkIdle' type='number' min='1' max='60' style='width:55px;'></label>
+                <label>Ring s <input id='pkRing' type='number' min='10' max='120' style='width:55px;'></label>
+                <label>Call you &#215; <input id='pkOwnerTries' type='number' min='1' max='10' style='width:45px;'></label>
+              </div>
+              <label style='display:block; margin:6px 0;'>Link in the SMS<br><input id='pkLink' type='text' placeholder='https://&#8230;' style='width:100%;'></label>
+              <label style='display:block; margin:6px 0;'>Theft message (after your name)<br><input id='pkTheftMsg' type='text' style='width:100%;'></label>
+              <label style='display:block; margin:6px 0;'>Duress message (panic, after your name)<br><input id='pkDuressMsg' type='text' style='width:100%;'></label>
+              <p class='group-title' style='margin-top:8px;'>Contacts (first = you, called &#215;3)</p>
+              <div id='pkContacts'></div>
+              <p class='group-title' style='margin-top:8px;'>Disarm combo</p>
+              <div id='pkCombo' style='font-family:monospace; margin-bottom:4px;'>(none)</div>
+              <div style='display:flex; gap:6px; flex-wrap:wrap;'>
+                <button type='button' class='btn' onclick='comboAdd("up")'>Mode up</button>
+                <button type='button' class='btn' onclick='comboAdd("down")'>Mode down</button>
+                <button type='button' class='btn' onclick='comboAdd("brake")'>Brake</button>
+                <button type='button' class='btn' onclick='comboClear()'>Clear</button>
+              </div>
+              <button type='button' class='btn' style='margin-top:10px;' onclick='parkSave()'>Save settings</button>
+            </details>
+            <script>
+            (function(){
+              var combo=[];
+              function esc(s){ return (s||'').replace(/[&<>"]/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]; }); }
+              function contactRows(list){
+                var el=document.getElementById('pkContacts'); el.innerHTML='';
+                for(var i=0;i<5;i++){
+                  var c=(list&&list[i])||{};
+                  var row=document.createElement('div'); row.style.cssText='display:flex; gap:4px; align-items:center; margin:3px 0;';
+                  row.innerHTML="<input data-k='name' type='text' placeholder='Name "+(i+1)+"' value=\""+esc(c.name)+"\" style='width:84px;'>"+
+                    "<input data-k='number' type='tel' placeholder='+55&#8230;' value=\""+esc(c.number)+"\" style='flex:1; min-width:0;'>"+
+                    "<label style='font-size:12px; white-space:nowrap;'><input data-k='duress' type='checkbox' "+(c.duress?'checked':'')+"> panic</label>";
+                  el.appendChild(row);
+                }
+              }
+              function renderCombo(){ document.getElementById('pkCombo').textContent = combo.length? combo.join(' \u2192 ') : '(none)'; }
+              window.comboAdd=function(t){ combo.push(t); renderCombo(); };
+              window.comboClear=function(){ combo=[]; renderCombo(); };
+              function collectContacts(){
+                var rows=document.getElementById('pkContacts').children, out=[];
+                for(var i=0;i<rows.length;i++){
+                  var r=rows[i];
+                  var number=r.querySelector("[data-k='number']").value.trim();
+                  if(number) out.push({ name:r.querySelector("[data-k='name']").value.trim(), number:number, duress:r.querySelector("[data-k='duress']").checked });
+                }
+                return out;
+              }
+              window.parkSave=async function(){
+                var body={ enabled:document.getElementById('pkEnabled').checked,
+                  ownerName:document.getElementById('pkOwnerName').value,
+                  idleMinutes:parseInt(document.getElementById('pkIdle').value)||3,
+                  ringSeconds:parseInt(document.getElementById('pkRing').value)||30,
+                  ownerAttempts:parseInt(document.getElementById('pkOwnerTries').value)||3,
+                  link:document.getElementById('pkLink').value,
+                  theftMessage:document.getElementById('pkTheftMsg').value,
+                  duressMessage:document.getElementById('pkDuressMsg').value,
+                  contacts:collectContacts(), combo:combo };
+                await fetch('/park/config',{method:'POST',credentials:'include',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+                loadConfig();
+              };
+              window.parkAction=async function(a){
+                await fetch('/park/config',{method:'POST',credentials:'include',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:a})});
+              };
+              var filled=false;
+              function fill(d){
+                document.getElementById('pkEnabled').checked=!!d.enabled;
+                document.getElementById('pkOwnerName').value=d.ownerName||'';
+                document.getElementById('pkIdle').value=d.idleMinutes||3;
+                document.getElementById('pkRing').value=d.ringSeconds||30;
+                document.getElementById('pkOwnerTries').value=d.ownerAttempts||3;
+                document.getElementById('pkLink').value=d.link||'';
+                document.getElementById('pkTheftMsg').value=d.theftMessage||'';
+                document.getElementById('pkDuressMsg').value=d.duressMessage||'';
+                contactRows(d.contacts||[]);
+                combo=(d.combo||[]).slice(); renderCombo();
+              }
+              async function loadConfig(){ try{ var r=await fetch('/park',{cache:'no-store',credentials:'include'}); if(r.ok){ fill(await r.json()); filled=true; } }catch(e){} }
+              var anchorMarker, ring;
+              async function poll(){
+                try{
+                  var r=await fetch('/park',{cache:'no-store',credentials:'include'}); if(!r.ok) return;
+                  var d=await r.json();
+                  if(!filled){ fill(d); filled=true; }
+                  var s=document.getElementById('parkStatus'), txt='State: '+d.state;
+                  if(!d.enabled){ txt='Guard disabled'; }
+                  else {
+                    if(d.state==='active') txt+=' \u2014 parks in '+Math.max(0,(d.idleTarget||0)-(d.idleSeconds||0))+'s';
+                    if(d.distance!=null) txt+=' \u2014 '+d.distance+' m from anchor';
+                    if(d.countdown!=null) txt+=' \u2014 COUNTDOWN '+d.countdown;
+                    if(d.state==='alarm') txt='ALARM \u2014 bike moving, contacts alerted';
+                  }
+                  s.textContent=txt;
+                  s.style.color = d.state==='alarm' ? '#ff5555' : (d.state==='countdown' ? '#ffaa00' : '#ccc');
+                  var map=window.__bikeMap, L=window.__bikeL;
+                  if(map&&L&&d.anchorLat!=null){
+                    if(!anchorMarker){ anchorMarker=L.circleMarker([d.anchorLat,d.anchorLon],{radius:5,color:'#3377aa'}).addTo(map); ring=L.circle([d.anchorLat,d.anchorLon],{radius:99,color:'#ffaa00',fill:false}).addTo(map); }
+                    else { anchorMarker.setLatLng([d.anchorLat,d.anchorLon]); ring.setLatLng([d.anchorLat,d.anchorLon]); }
+                  } else if(anchorMarker&&map){ map.removeLayer(anchorMarker); map.removeLayer(ring); anchorMarker=null; ring=null; }
+                }catch(e){}
+              }
+              loadConfig(); setInterval(poll,2000); poll();
             })();
             </script>
           </div>

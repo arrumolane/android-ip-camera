@@ -609,6 +609,13 @@ class StreamingService : LifecycleService() {
         }
         AppRunState.markRunning(this)
         com.github.digitallyrefined.androidipcamera.helpers.LocationHelper.start(this)
+        com.github.digitallyrefined.androidipcamera.helpers.ParkGuard.load(this)
+        com.github.digitallyrefined.androidipcamera.helpers.ParkGuard.onAlarm = {
+            lifecycleScope.launch(Dispatchers.Main) { setSiren(true) }
+        }
+        com.github.digitallyrefined.androidipcamera.helpers.ParkGuard.onClear = {
+            lifecycleScope.launch(Dispatchers.Main) { setSiren(false) }
+        }
         recordLog(
             AppLogSource.SERVICE,
             "Service started (camera and microphone foreground access: ${if (whileInUseForegroundAllowed) "allowed" else "refused"})"
